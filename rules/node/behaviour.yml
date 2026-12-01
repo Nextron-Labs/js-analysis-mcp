@@ -1,0 +1,173 @@
+# Node.js behaviour: process execution, vm, environment, recon, file system, persistence, network, crypto.
+
+- id: node-exec
+  title: Child process spawned (exec/spawn/execFile/fork)
+  category: execution
+  severity: high
+  dialects: [node]
+  selector: ':matches(CallExpression[callee.property.name=/^(execSync|spawn|spawnSync|execFile|execFileSync|fork)$/], CallExpression[callee.name=/^(exec|execSync|spawn|spawnSync|execFile|execFileSync|fork)$/], CallExpression[callee.property.name="exec"][callee.object.name=/^(child_process|cp|childProcess|child|proc)$/], CallExpression[callee.property.name="exec"][callee.object.type="CallExpression"][callee.object.arguments.0.value=/child_process/])'
+  capture: { function: callee, command: arguments.0, args: arguments.1.$text }
+
+- id: node-spawn-node-eval
+  title: Node spawned with inline code (node -e / --eval)
+  category: execution
+  severity: high
+  dialects: [node]
+  selector: 'CallExpression[callee.name=/^(spawn|spawnSync|execFile|execFileSync)$/], CallExpression[callee.property.name=/^(spawn|spawnSync|execFile|execFileSync)$/]'
+  capture: { executable: arguments.0, args: arguments.1.$text }
+  where: { executable: '/^(node(\.exe)?|process\.execPath|process\.argv\.0)$/', args: '/["''`](-e|--eval|-p|--print)["''`]/' }
+
+- id: node-detached-process
+  title: Detached child process (survives parent exit)
+  category: defense-evasion
+  severity: medium
+  dialects: [node]
+  selector: 'Property[key.name="detached"][value.value=true]'
+
+- id: node-vm-exec
+  title: Code executed through the vm module
+  category: execution
+  severity: high
+  dialects: [node]
+  selector: ':matches(CallExpression[callee.property.name=/^(runInNewContext|runInThisContext|runInContext|compileFunction)$/], NewExpression[callee.property.name="Script"], NewExpression[callee.name="Script"])'
+  capture: { code: arguments.0 }
+
+- id: node-process-env-all
+  title: Whole process.env accessed (environment harvesting)
+  category: collection
+  severity: medium
+  dialects: [node]
+  selector: 'MemberExpression[object.name="process"][property.name="env"]:not(MemberExpression > MemberExpression.object)'
+
+- id: node-process-env-var
+  title: Environment variable read
+  category: discovery
+  severity: info
+  dialects: [node]
+  selector: 'MemberExpression[object.object.name="process"][object.property.name="env"]'
+  capture: { variable: property.name }
+
+- id: node-process-env-secret
+  title: Secret-looking environment variable read (token/key/password)
+  category: credential-access
+  severity: high
+  dialects: [node]
+  selector: 'MemberExpression[object.object.name="process"][object.property.name="env"]'
+  capture: { variable: property.name }
+  where: { variable: '/TOKEN|SECRET|PASSW|API_?KEY|PRIVATE|AWS_|NPM_|GITHUB|GH_|CREDENTIAL|AUTH/i' }
+
+- id: node-os-recon
+  title: Host reconnaissance (homedir/hostname/userInfo/networkInterfaces)
+  category: discovery
+  severity: low
+  dialects: [node]
+  selector: 'CallExpression[callee.property.name=/^(homedir|hostname|userInfo|networkInterfaces|cpus|totalmem)$/][arguments.length=0]'
+  capture: { function: callee.property.name }
+
+- id: node-fs-read
+  title: File read
+  category: collection
+  severity: info
+  dialects: [node]
+  selector: 'CallExpression[callee.property.name=/^(readFile|readFileSync|createReadStream|readdir|readdirSync)$/]'
+  capture: { path: arguments.0 }
+
+- id: node-fs-read-sensitive
+  title: Credential / wallet file read
+  category: credential-access
+  severity: high
+  dialects: [node]
+  selector: 'CallExpression[callee.property.name=/^(readFile|readFileSync|createReadStream|readdir|readdirSync|copyFile|copyFileSync|existsSync)$/]'
+  capture: { path: arguments.0 }
+  where: { path: '/\.npmrc|\.ssh|\.aws|\.gnupg|\.kube|\.docker|\.git-credentials|\.netrc|id_rsa|id_ed25519|Login Data|Local State|Cookies|Local Extension Settings|Keychains|solana|wallet|Exodus|Electrum|keystore/i' }
+
+- id: node-fs-write
+  title: File written / appended
+  category: persistence
+  severity: low
+  dialects: [node]
+  selector: 'CallExpression[callee.property.name=/^(writeFile|writeFileSync|appendFile|appendFileSync|createWriteStream|copyFile|copyFileSync|rename|renameSync|symlink|symlinkSync)$/]'
+  capture: { function: callee.property.name, path: arguments.0 }
+
+- id: node-fs-write-persistence
+  title: File written to a startup / shell profile / npm location
+  category: persistence
+  severity: high
+  dialects: [node]
+  selector: 'CallExpression[callee.property.name=/^(writeFile|writeFileSync|appendFile|appendFileSync|createWriteStream|copyFile|copyFileSync|rename|renameSync|symlink|symlinkSync)$/]'
+  capture: { path: arguments.0 }
+  where: { path: '/Startup|Start Menu|\.bashrc|\.zshrc|\.profile|\.bash_profile|LaunchAgents|LaunchDaemons|autostart|crontab|systemd|node_modules|npm|package\.json|cli\.js|\.npm/i' }
+
+- id: node-npm-lifecycle
+  title: npm lifecycle script key (preinstall/postinstall)
+  category: persistence
+  severity: medium
+  dialects: [node]
+  selector: 'Property:matches([key.name=/^(preinstall|postinstall|preuninstall|prepare)$/], [key.value=/^(preinstall|postinstall|preuninstall|prepare)$/])'
+  capture: { script: value }
+
+- id: node-http-request
+  title: HTTP(S) request (http/https request or get)
+  category: network
+  severity: medium
+  dialects: [node]
+  selector: ':matches(CallExpression[callee.property.name=/^(request|get)$/][callee.object.name=/^(https?|http2|transport|client|proto|protocol|lib|mod)$/i], CallExpression[callee.property.name=/^(request|get)$/][callee.object.arguments.0.value=/^(node:)?(https?|http2)$/])'
+  capture: { target: arguments.0 }
+
+- id: node-net-connect
+  title: Raw socket connection (net/tls connect)
+  category: network
+  severity: medium
+  dialects: [node]
+  selector: ':matches(CallExpression[callee.property.name=/^(connect|createConnection)$/][callee.object.name=/^(net|tls)$/], NewExpression[callee.property.name="Socket"][callee.object.name="net"])'
+  capture: { port: arguments.0, host: arguments.1 }
+
+- id: node-websocket
+  title: WebSocket / socket.io client
+  category: network
+  severity: medium
+  dialects: [node, browser]
+  selector: ':matches(NewExpression[callee.name="WebSocket"], CallExpression[callee.name="io"][arguments.length>=1], Literal[value=/^socket\.io-client$/])'
+  capture: { target: arguments.0 }
+
+- id: node-dns-dynamic
+  title: DNS lookup of a computed hostname (possible DNS exfiltration)
+  category: exfiltration
+  severity: medium
+  dialects: [node]
+  selector: 'CallExpression[callee.property.name=/^(lookup|resolve|resolve4|resolve6|resolveTxt|resolveAny|resolveCname)$/][callee.object.name=/^dns|promises$/]:not([arguments.0.type="Literal"])'
+  capture: { host: arguments.0 }
+
+- id: node-buffer-decode
+  title: Buffer decoded from base64 / hex
+  category: obfuscation
+  severity: low
+  dialects: [node]
+  selector: 'CallExpression[callee.object.name="Buffer"][callee.property.name="from"][arguments.length=2]'
+  capture: { encoding: arguments.1 }
+  where: { encoding: '/^(base64|base64url|hex)$/' }
+
+- id: node-eval-decoded-buffer
+  title: Decoded buffer passed to eval / Function / vm
+  category: obfuscation
+  severity: high
+  dialects: [node]
+  selector: ':matches(CallExpression[callee.name="eval"], NewExpression[callee.name="Function"], CallExpression[callee.name="Function"], CallExpression[callee.property.name=/^(runInNewContext|runInThisContext|runInContext)$/]) CallExpression[callee.object.name="Buffer"][callee.property.name="from"]'
+  capture: { encoding: arguments.1 }
+  where: { encoding: '/^(base64|base64url|hex)$/' }
+
+- id: node-decipher
+  title: Symmetric decryption (crypto.createDecipheriv)
+  category: obfuscation
+  severity: medium
+  dialects: [node]
+  selector: 'CallExpression[callee.property.name=/^(createDecipheriv|createDecipher)$/]'
+  capture: { algorithm: arguments.0, key: arguments.1 }
+
+- id: node-python-pip
+  title: Python runtime / pip bootstrap fetched or run
+  category: execution
+  severity: medium
+  dialects: [node]
+  selector: 'Literal[value=/get-pip\.py|bootstrap\.pypa\.io|python\.(zip|7z)|pythonw?(\.exe)?\s+-c\b/i]'
+  capture: { value: value }

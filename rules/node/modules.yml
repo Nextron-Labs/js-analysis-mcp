@@ -1,0 +1,54 @@
+# Node.js: module loading. `require` is often aliased (`const d = global.r; d("http")`), so these rules accept any
+# plain-identifier callee or an `x.r(...)` / `x.require(...)` member with a single string argument.
+
+- id: node-require-builtin
+  title: Node built-in module loaded
+  category: execution
+  severity: info
+  dialects: [node]
+  selector: 'CallExpression[arguments.length=1]:matches([callee.type="Identifier"], [callee.property.name=/^(r|req|require|_require|__require)$/])'
+  capture: { module: arguments.0, callee: callee }
+  where: { module: '/^(node:)?(child_process|fs|fs\/promises|os|net|http|https|http2|dns|dns\/promises|vm|zlib|crypto|tls|dgram|worker_threads|cluster|module|path|url|util|stream|readline|v8|inspector|process)$/' }
+
+- id: node-child-process
+  title: child_process loaded (command execution capability)
+  category: execution
+  severity: medium
+  dialects: [node]
+  selector: 'CallExpression[arguments.length=1]:matches([callee.type="Identifier"], [callee.property.name=/^(r|req|require|_require|__require)$/])'
+  capture: { module: arguments.0 }
+  where: { module: '/^(node:)?child_process$/' }
+
+- id: node-require-network
+  title: Network module loaded (net/http/https/dns/tls/dgram)
+  category: network
+  severity: low
+  dialects: [node]
+  selector: 'CallExpression[arguments.length=1]:matches([callee.type="Identifier"], [callee.property.name=/^(r|req|require|_require|__require)$/])'
+  capture: { module: arguments.0 }
+  where: { module: '/^(node:)?(net|http|https|http2|dns|dns\/promises|tls|dgram|socket\.io-client|ws|axios|node-fetch|got|request)$/' }
+
+- id: node-require-vm
+  title: vm module loaded (dynamic code execution)
+  category: execution
+  severity: medium
+  dialects: [node]
+  selector: 'CallExpression[arguments.length=1]:matches([callee.type="Identifier"], [callee.property.name=/^(r|req|require|_require|__require)$/])'
+  capture: { module: arguments.0 }
+  where: { module: '/^(node:)?vm$/' }
+
+- id: node-require-dynamic
+  title: require() with a computed argument
+  category: evasion
+  severity: medium
+  dialects: [node]
+  selector: 'CallExpression[callee.name="require"][arguments.length=1]:not([arguments.0.type="Literal"])'
+  capture: { argument: arguments.0 }
+
+- id: node-require-alias
+  title: require aliased (assigned to another name / global, or passed as an argument)
+  category: evasion
+  severity: medium
+  dialects: [node]
+  selector: ':matches(VariableDeclarator[init.name="require"], AssignmentExpression[right.name="require"], Property[value.name="require"], CallExpression > Identifier.arguments[name="require"])'
+  capture: { target: $text }

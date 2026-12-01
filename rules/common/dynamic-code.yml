@@ -1,0 +1,82 @@
+# Dialect-independent: dynamic code execution, decoding primitives, anti-analysis.
+
+- id: common-eval
+  title: eval() call
+  category: execution
+  severity: medium
+  selector: ':matches(CallExpression[callee.name="eval"], CallExpression[callee.property.name="eval"][callee.object.name=/^(window|global|globalThis|self|this|_global)$/], CallExpression[callee.type="SequenceExpression"][callee.expressions.1.name="eval"])'
+  capture: { code: arguments.0 }
+
+- id: common-function-constructor
+  title: Function constructor (dynamic code)
+  category: execution
+  severity: high
+  selector: ':matches(NewExpression[callee.name="Function"], CallExpression[callee.name="Function"])'
+  capture: { argc: arguments }
+
+- id: common-constructor-call
+  title: Function constructor reached via .constructor(...) (e.g. [].filter.constructor(code))
+  category: execution
+  severity: high
+  selector: 'CallExpression[callee.property.name="constructor"][arguments.length>=1]'
+  capture: { argc: arguments }
+
+- id: common-timer-string
+  title: setTimeout / setInterval with a string (implicit eval)
+  category: execution
+  severity: medium
+  selector: 'CallExpression[callee.name=/^(setTimeout|setInterval|setImmediate|execScript)$/][arguments.0.type=/^(Literal|BinaryExpression|TemplateLiteral)$/]'
+  capture: { code: arguments.0 }
+
+- id: common-document-write
+  title: document.write (HTML/script injection)
+  category: execution
+  severity: medium
+  selector: 'CallExpression[callee.object.name="document"][callee.property.name=/^(write|writeln)$/]'
+  capture: { content: arguments.0 }
+
+- id: common-atob
+  title: Base64 decoding with atob()
+  category: obfuscation
+  severity: low
+  selector: ':matches(CallExpression[callee.name="atob"], CallExpression[callee.property.name="atob"])'
+
+- id: common-fromcharcode-many
+  title: String.fromCharCode with many arguments (char-code obfuscation)
+  category: obfuscation
+  severity: low
+  selector: 'CallExpression[callee.property.name="fromCharCode"][arguments.length>=8]'
+
+- id: common-unescape-long
+  title: unescape / decodeURIComponent of a long encoded literal
+  category: obfuscation
+  severity: medium
+  selector: 'CallExpression[callee.name=/^(unescape|decodeURIComponent|decodeURI)$/][arguments.length=1]'
+  capture: { value: arguments.0 }
+  where: { value: '/^(?=[\s\S]{40,})(?=[\s\S]*%(u[0-9a-fA-F]{4}|[0-9a-fA-F]{2}))/' }
+
+- id: common-xor-decode
+  title: XOR string decoding loop (charCodeAt ^ key)
+  category: obfuscation
+  severity: medium
+  selector: ':matches(BinaryExpression[operator="^"], AssignmentExpression[operator="^="]) > CallExpression[callee.property.name="charCodeAt"][arguments.0.operator="%"], CallExpression[callee.property.name="fromCharCode"] > BinaryExpression.arguments[operator="^"]'
+
+- id: common-debugger
+  title: debugger statement (anti-debugging)
+  category: evasion
+  severity: low
+  selector: 'DebuggerStatement'
+
+- id: common-tostring-integrity
+  title: Function source inspected with whitespace stripping (anti-tamper integrity check)
+  category: evasion
+  severity: medium
+  selector: 'CallExpression[callee.property.name=/^(replace|replaceAll)$/][callee.object.type="CallExpression"][callee.object.callee.property.name="toString"][callee.object.arguments.length=0]'
+  capture: { pattern: arguments.0 }
+  where: { pattern: '/\\s|\\n|\[\s|\\r/' }
+
+- id: common-anti-tamper-regex
+  title: Self-defending check (RegExp test on a function's own source)
+  category: evasion
+  severity: medium
+  selector: 'CallExpression[callee.property.name="test"][arguments.0.type="CallExpression"][arguments.0.callee.property.name="toString"]'

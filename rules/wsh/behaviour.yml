@@ -1,0 +1,145 @@
+# WSH / JScript behaviour: execution, persistence, file drops, self-reference, evasion, WMI discovery.
+
+- id: wsh-shell-run
+  title: Command execution via WScript.Shell Run/Exec
+  category: execution
+  severity: high
+  dialects: [jscript]
+  selector: 'CallExpression[callee.property.name=/^(Run|Exec)$/][arguments.length>=1]'
+  capture: { command: arguments.0, style: arguments.1 }
+
+- id: wsh-shellexecute
+  title: Command execution via Shell.Application ShellExecute
+  category: execution
+  severity: high
+  dialects: [jscript]
+  selector: 'CallExpression[callee.property.name="ShellExecute"]'
+  capture: { file: arguments.0, args: arguments.1, verb: arguments.3 }
+
+- id: wsh-shellexecute-runas
+  title: ShellExecute with 'runas' verb (elevation prompt)
+  category: defense-evasion
+  severity: high
+  dialects: [jscript]
+  selector: 'CallExpression[callee.property.name="ShellExecute"]'
+  capture: { file: arguments.0, verb: arguments.3 }
+  where: { verb: '/^runas$/i' }
+
+- id: wsh-regwrite-run-key
+  title: Registry Run key written (autostart persistence)
+  category: persistence
+  severity: high
+  dialects: [jscript]
+  selector: 'CallExpression[callee.property.name="RegWrite"]'
+  capture: { key: arguments.0, value: arguments.1 }
+  where: { key: '/\\(CurrentVersion\\(Run|RunOnce|RunServices|Policies\\Explorer\\Run)|Winlogon\\(Shell|Userinit))/i' }
+
+- id: wsh-regwrite
+  title: Registry value written
+  category: defense-evasion
+  severity: medium
+  dialects: [jscript]
+  selector: 'CallExpression[callee.property.name="RegWrite"]'
+  capture: { key: arguments.0, value: arguments.1 }
+  unless: { key: '/\\(CurrentVersion\\(Run|RunOnce|RunServices|Policies\\Explorer\\Run)|Winlogon\\(Shell|Userinit))/i' }
+
+- id: wsh-regread
+  title: Registry value read
+  category: discovery
+  severity: low
+  dialects: [jscript]
+  selector: 'CallExpression[callee.property.name="RegRead"]'
+  capture: { key: arguments.0 }
+
+- id: wsh-file-write
+  title: File written / copied (SaveToFile, CopyFile, CreateTextFile, ...)
+  category: execution
+  severity: medium
+  dialects: [jscript]
+  selector: 'CallExpression[callee.property.name=/^(SaveToFile|CopyFile|MoveFile|CreateTextFile|OpenTextFile|CopyHere|MoveHere|CopyFolder)$/]'
+  capture: { method: callee.property.name, path: arguments.0, target: arguments.1 }
+
+- id: wsh-startup-folder
+  title: Startup folder resolved via SpecialFolders (persistence)
+  category: persistence
+  severity: high
+  dialects: [jscript]
+  selector: 'CallExpression[callee.property.name="SpecialFolders"]'
+  capture: { folder: arguments.0 }
+  where: { folder: '/Startup/i' }
+
+- id: wsh-expand-env
+  title: Environment strings expanded (%TEMP%, %APPDATA%, ...)
+  category: discovery
+  severity: low
+  dialects: [jscript]
+  selector: 'CallExpression[callee.property.name=/^(ExpandEnvironmentStrings|Environment)$/]'
+  capture: { value: arguments.0 }
+
+- id: wsh-self-reference
+  title: Script references its own path (WScript.ScriptFullName / ScriptName)
+  category: evasion
+  severity: low
+  dialects: [jscript]
+  selector: 'MemberExpression[object.name="WScript"][property.name=/^(ScriptFullName|ScriptName)$/]'
+  capture: { property: property.name }
+
+- id: wsh-self-delete
+  title: Script deletes itself
+  category: defense-evasion
+  severity: high
+  dialects: [jscript]
+  selector: 'CallExpression[callee.property.name="DeleteFile"]'
+  capture: { target: arguments.0 }
+  where: { target: '/ScriptFullName|ScriptName/' }
+
+- id: wsh-delete-file
+  title: File deleted via FileSystemObject
+  category: defense-evasion
+  severity: low
+  dialects: [jscript]
+  selector: 'CallExpression[callee.property.name=/^(DeleteFile|DeleteFolder)$/]'
+  capture: { target: arguments.0 }
+  unless: { target: '/ScriptFullName|ScriptName/' }
+
+- id: wsh-sleep
+  title: WScript.Sleep (delay / sandbox evasion)
+  category: evasion
+  severity: low
+  dialects: [jscript]
+  selector: 'CallExpression[callee.object.name="WScript"][callee.property.name="Sleep"]'
+  capture: { ms: arguments.0 }
+
+- id: wsh-http-open
+  title: HTTP request opened (XMLHTTP / WinHttp open)
+  category: network
+  severity: medium
+  dialects: [jscript, browser]
+  selector: 'CallExpression[callee.property.name=/^(open|Open)$/][arguments.length>=2]'
+  capture: { method: arguments.0, url: arguments.1 }
+  where: { method: '/^(GET|POST|PUT|HEAD)$/i' }
+
+- id: wsh-wmi-query
+  title: WMI query (ExecQuery / InstancesOf)
+  category: discovery
+  severity: medium
+  dialects: [jscript]
+  selector: 'CallExpression[callee.property.name=/^(ExecQuery|InstancesOf|ExecNotificationQuery)$/]'
+  capture: { query: arguments.0 }
+
+- id: wsh-wmi-av-vm-discovery
+  title: WMI query for AV products, processes or VM artefacts
+  category: discovery
+  severity: high
+  dialects: [jscript]
+  selector: 'CallExpression[callee.property.name=/^(ExecQuery|InstancesOf|ExecNotificationQuery|Get)$/]'
+  capture: { query: arguments.0 }
+  where: { query: '/AntiVirusProduct|AntiSpywareProduct|FirewallProduct|Win32_Process\b|Win32_ComputerSystem|Win32_BIOS|Win32_DiskDrive|Win32_VideoController|Win32_BaseBoard|Win32_PnPEntity/i' }
+
+- id: wsh-scheduled-task
+  title: Scheduled task registered via COM
+  category: persistence
+  severity: high
+  dialects: [jscript]
+  selector: 'CallExpression[callee.property.name=/^(RegisterTaskDefinition|RegisterTask)$/]'
+  capture: { name: arguments.1 }

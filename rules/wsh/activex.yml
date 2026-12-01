@@ -1,0 +1,92 @@
+# WSH / JScript: COM object creation. ProgIDs are captured after constant folding
+# ("Wscr"+"ipt.Shell" -> "WScript.Shell"; identifiers bound to a single literal are resolved).
+
+- id: wsh-com-object
+  title: COM object created (ActiveXObject / CreateObject / GetObject)
+  category: execution
+  severity: info
+  dialects: [jscript]
+  selector: ':matches(NewExpression[callee.name="ActiveXObject"], CallExpression[callee.property.name=/^(CreateObject|GetObject)$/], CallExpression[callee.name=/^(CreateObject|GetObject)$/])'
+  capture: { progid: arguments.0 }
+  description: Any COM instantiation; the ProgID is in values.progid. Specific ProgIDs have their own rules.
+
+- id: wsh-progid-shell
+  title: WScript.Shell created (command execution, registry, environment)
+  category: execution
+  severity: medium
+  dialects: [jscript]
+  selector: ':matches(NewExpression[callee.name="ActiveXObject"], CallExpression[callee.property.name=/^(CreateObject|GetObject)$/])'
+  capture: { progid: arguments.0 }
+  where: { progid: '/^WScript\.Shell$/i' }
+
+- id: wsh-progid-fso
+  title: Scripting.FileSystemObject created (file system access)
+  category: collection
+  severity: low
+  dialects: [jscript]
+  selector: ':matches(NewExpression[callee.name="ActiveXObject"], CallExpression[callee.property.name=/^(CreateObject|GetObject)$/])'
+  capture: { progid: arguments.0 }
+  where: { progid: '/^Scripting\.FileSystemObject$/i' }
+
+- id: wsh-progid-http
+  title: HTTP client COM object created (MSXML2 / WinHttp)
+  category: network
+  severity: medium
+  dialects: [jscript]
+  selector: ':matches(NewExpression[callee.name="ActiveXObject"], CallExpression[callee.property.name=/^(CreateObject|GetObject)$/])'
+  capture: { progid: arguments.0 }
+  where: { progid: '/^(MSXML2\.(Server)?XMLHTTP|Microsoft\.XMLHTTP|WinHttp\.WinHttpRequest)/i' }
+
+- id: wsh-progid-adodb-stream
+  title: ADODB.Stream created (binary write / payload drop)
+  category: execution
+  severity: medium
+  dialects: [jscript]
+  selector: ':matches(NewExpression[callee.name="ActiveXObject"], CallExpression[callee.property.name=/^(CreateObject|GetObject)$/])'
+  capture: { progid: arguments.0 }
+  where: { progid: '/^ADODB\.Stream$/i' }
+
+- id: wsh-progid-shell-application
+  title: Shell.Application created (ShellExecute / UAC prompt)
+  category: execution
+  severity: medium
+  dialects: [jscript]
+  selector: ':matches(NewExpression[callee.name="ActiveXObject"], CallExpression[callee.property.name=/^(CreateObject|GetObject)$/])'
+  capture: { progid: arguments.0 }
+  where: { progid: '/^Shell\.Application$/i' }
+
+- id: wsh-progid-schedule-service
+  title: Task Scheduler COM object created
+  category: persistence
+  severity: high
+  dialects: [jscript]
+  selector: ':matches(NewExpression[callee.name="ActiveXObject"], CallExpression[callee.property.name=/^(CreateObject|GetObject)$/])'
+  capture: { progid: arguments.0 }
+  where: { progid: '/^Schedule\.Service/i' }
+
+- id: wsh-progid-wmi
+  title: WMI access (SWbemLocator / winmgmts:)
+  category: discovery
+  severity: medium
+  dialects: [jscript]
+  selector: ':matches(NewExpression[callee.name="ActiveXObject"], CallExpression[callee.property.name=/^(CreateObject|GetObject)$/], CallExpression[callee.name="GetObject"])'
+  capture: { progid: arguments.0 }
+  where: { progid: '/^(WbemScripting\.SWbemLocator|winmgmts:)/i' }
+
+- id: wsh-progid-xmldom
+  title: XML DOM object created (often used for base64 decoding)
+  category: obfuscation
+  severity: low
+  dialects: [jscript]
+  selector: ':matches(NewExpression[callee.name="ActiveXObject"], CallExpression[callee.property.name=/^(CreateObject|GetObject)$/])'
+  capture: { progid: arguments.0 }
+  where: { progid: '/^(Microsoft\.XMLDOM|MSXML2\.DOMDocument)/i' }
+
+- id: wsh-xmldom-base64
+  title: XML node dataType bin.base64 / bin.hex (base64 decoding trick)
+  category: obfuscation
+  severity: medium
+  dialects: [jscript]
+  selector: 'AssignmentExpression[left.property.name="dataType"]'
+  capture: { type: right }
+  where: { type: '/^bin\.(base64|hex)$/i' }

@@ -1,0 +1,8 @@
+{
+  "name": "@jsa/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": { "jsa": "./src/main.ts" },
+  "dependencies": { "@jsa/core": "0.1.0" }
+}

@@ -1,0 +1,57 @@
+# Dialect-independent string indicators. Subjects are string literals, including folded `+` chains.
+
+- id: common-lolbin-command
+  title: Windows LOLBin / shell command line in a string
+  category: execution
+  severity: medium
+  selector: 'Literal[value=/\b(powershell|pwsh|mshta|rundll32|regsvr32|certutil|bitsadmin|schtasks|wmic|vssadmin|cmd(\.exe)?\s+\/[ckr])\b/i]'
+  capture: { command: value }
+
+- id: common-shell-download
+  title: Download-and-run command line (curl/wget/Invoke-WebRequest/node -e/python -c)
+  category: execution
+  severity: high
+  selector: 'Literal[value=/\b(curl(\.exe)?\s+(-\S+\s+)*https?:|wget\s+(-\S+\s+)*https?:|Invoke-WebRequest|iwr\s+http|IEX\s*\(|DownloadString|DownloadFile|node(\.exe)?\s+-e\b|python[0-9.]*(\.exe)?\s+-c\b|\|\s*(ba)?sh\b)/i]'
+  capture: { command: value }
+
+- id: common-sensitive-path
+  title: Credential / browser / wallet store path in a string
+  category: credential-access
+  severity: high
+  selector: 'Literal[value=/(\.npmrc|\.ssh[\\\/]|\.aws[\\\/]|\.gnupg|\.config[\\\/]solana|Login Data|Local State|Local Extension Settings|Keychains|id_rsa|id_ed25519|\.git-credentials|\.docker[\\\/]config\.json|\.kube[\\\/]config|wallet\.dat|\.bash_history|\.netrc|Exodus[\\\/]|Electrum[\\\/]|Ethereum[\\\/]keystore|nkbihfbeogaeaoehlefnkodbefgpgknn|bfnaelmomeimhlpmgjnjophhpkkoljpa|ejbalbakoplchlghecdalmeeeajnimhm|hnfanknocfeofbddgcijnmhnfnkdnaad|fhbohimaelbohpjbbldcngcnapndodjp)/i]'
+  capture: { path: value }
+
+- id: common-eth-rpc
+  title: Ethereum JSON-RPC method (blockchain dead-drop / wallet access)
+  category: network
+  severity: medium
+  selector: 'Literal[value=/^eth_(getTransactionByHash|getBlockByNumber|getBlockByHash|getTransactionCount|blockNumber|call|getLogs|getTransactionReceipt|getBalance|sendRawTransaction|accounts|requestAccounts)$/]'
+  capture: { method: value }
+
+- id: common-telegram-bot
+  title: Telegram Bot API (exfiltration / C2 channel)
+  category: exfiltration
+  severity: high
+  selector: 'Literal[value=/api\.telegram\.org|\/bot\d{6,}:[\w-]{30,}/]'
+  capture: { value: value }
+
+- id: common-discord-webhook
+  title: Discord webhook (exfiltration)
+  category: exfiltration
+  severity: high
+  selector: 'Literal[value=/discord(app)?\.com\/api\/webhooks\//]'
+  capture: { value: value }
+
+- id: common-ip-geolocation
+  title: Public IP / geolocation lookup service
+  category: discovery
+  severity: low
+  selector: 'Literal[value=/ip-api\.com|ipinfo\.io|api\.ipify\.org|ifconfig\.me|icanhazip\.com|checkip\.amazonaws\.com|ipwho\.is/]'
+  capture: { value: value }
+
+- id: common-fetch
+  title: fetch() request
+  category: network
+  severity: low
+  selector: ':matches(CallExpression[callee.name="fetch"], CallExpression[callee.property.name="fetch"][callee.object.name=/^(window|global|globalThis|self|_global)$/])'
+  capture: { url: arguments.0 }

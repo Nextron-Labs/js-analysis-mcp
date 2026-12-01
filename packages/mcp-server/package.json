@@ -1,0 +1,15 @@
+{
+  "name": "@jsa/mcp-server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "MCP server (stdio) wrapping @jsa/core. Built in milestone 4.",
+  "dependencies": {
+    "@jsa/core": "0.1.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  },
+  "bin": {
+    "jsa-mcp": "./src/index.ts"
+  }
+}

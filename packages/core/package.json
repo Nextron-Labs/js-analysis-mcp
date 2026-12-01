@@ -1,0 +1,28 @@
+{
+  "name": "@jsa/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./query": "./src/analysis/query.ts"
+  },
+  "dependencies": {
+    "@babel/generator": "^7.29.16",
+    "@babel/parser": "7.29.15",
+    "@babel/traverse": "7.29.16",
+    "@babel/types": "7.29.15",
+    "esquery": "1.7.0",
+    "isolated-vm": "6.2.0",
+    "oxc-parser": "0.161.0",
+    "webcrack": "2.16.0",
+    "yaml": "^2.8.1"
+  },
+  "devDependencies": {
+    "@types/babel__generator": "^7.27.0",
+    "@types/babel__traverse": "^7.28.0",
+    "@types/esquery": "^1.5.4",
+    "javascript-obfuscator": "5.11.0",
+    "js-confuser": "^2.1.3"
+  }
+}

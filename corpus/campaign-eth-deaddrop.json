@@ -1,0 +1,235 @@
+{
+  "name": "campaign-eth-deaddrop",
+  "description": "Node.js loader chain with Ethereum dead-drop C2 (analysed manually 2026-11-30). Inputs are original files only.",
+  "answerKey": "/home/nym/Downloads/fullCampaign/finalReport/iocs.json",
+  "samples": [
+    {
+      "id": "stage1",
+      "path": "/mnt/samplestore/b02a81974810532fff8f76903e09b20431857bfaff00f2473421f4a4fb8162b5",
+      "sha256": "b02a81974810532fff8f76903e09b20431857bfaff00f2473421f4a4fb8162b5",
+      "expect": {
+        "indicators": [
+          "whitespace-padding"
+        ],
+        "families": [
+          "obfuscator-io",
+          "dictionary-packer"
+        ],
+        "captures": [
+          {
+            "kind": "unwrap-function",
+            "executed": true,
+            "size": 890,
+            "sha256": "4d04240e7a5aff96cd3b18a80a2ed183fc8d4fac5edb0984d8386eb5e83f796f"
+          },
+          {
+            "kind": "unwrap-function",
+            "executed": false,
+            "size": 16674,
+            "sha256": "85f1406a86decd1d27e7c351200791c1d6eb69e956b6aff534fdd562145f227a",
+            "note": "Stage 2; + '\\n' = stage2_decoded ec74bf99..."
+          }
+        ],
+        "iocs": {
+          "eth-address": [
+            "0x1eef0849eda15d87f64e51c73c8442cf3c8bcef3"
+          ],
+          "url-path": [
+            "/0x/cls",
+            "/0x/ls"
+          ],
+          "domain": [
+            "1rpc.io",
+            "eth.drpc.org",
+            "ethereum-rpc.publicnode.com",
+            "eth-mainnet.public.blastapi.io",
+            "eth.blockscout.com"
+          ]
+        },
+        "keyCandidates": [
+          "q4FZkxX{!h,Sr3=@",
+          "y-p_>d$0B&@^1aQk"
+        ]
+      }
+    },
+    {
+      "id": "cls",
+      "path": "/home/nym/Downloads/fullCampaign/s3/cls.raw",
+      "sha256": "d2699a2bfb0ed1bb412d7fd1545924b99eee1efd4abf9fd5a32e94ea741f7ccb",
+      "parent": "stage1",
+      "key": "q4FZkxX{!h,Sr3=@",
+      "expect": {
+        "decryptedSha256": "dc45f264c338c024b67c666cea25ffb247e0e4261cf40af6a4ddd2627ccc722f",
+        "iocs": {
+          "url-path": [
+            "/0x/clb",
+            "/0x/npm-migrate"
+          ]
+        }
+      }
+    },
+    {
+      "id": "ls",
+      "path": "/home/nym/Downloads/fullCampaign/s3/ls.raw",
+      "sha256": "cfc4c9a9222671481fe84ec1820e753d100bb352d965c59dfa02c3fd801f9ca9",
+      "parent": "stage1",
+      "key": "y-p_>d$0B&@^1aQk",
+      "expect": {
+        "decryptedSha256": "228f3c5924325161c398a6c2b66334397b850b6d9248fd1a6ccd65ba1b567eda",
+        "iocs": {
+          "url-path": [
+            "/$/boot"
+          ]
+        },
+        "keyCandidates": [
+          "ThZG+0jfXE6VAGOJ"
+        ]
+      }
+    },
+    {
+      "id": "boot",
+      "path": "/home/nym/Downloads/fullCampaign/s4/boot.raw",
+      "sha256": "f18e4c1b5f2f71edb1cef0f6f8a4fd42733fd651e1c6702d18d66116359bd8cb",
+      "parent": "ls",
+      "key": "ThZG+0jfXE6VAGOJ",
+      "expect": {
+        "decryptedSha256": "a4a9426cea9670d1acc19f263f874fb486c8650540392a517f2d431f0ce94609",
+        "families": [
+          "obfuscator-io"
+        ],
+        "iocs": {
+          "url-path": [
+            "/0x/cls",
+            "/d/7zr.exe",
+            "/d/python.7z",
+            "/d/python.zip"
+          ],
+          "domain": [
+            "bootstrap.pypa.io"
+          ]
+        },
+        "strings": [
+          "EV-CHQG3L42MMQ",
+          "EV-4A6OE6M0E2D",
+          "q4FZkxX{!h,Sr3=@"
+        ]
+      }
+    },
+    {
+      "id": "clb",
+      "path": "/home/nym/Downloads/fullCampaign/s4/cb.raw",
+      "sha256": "67735b0681c4434941e732e3e088179c3bdf6a543f672a5aa24fc01afc32ab40",
+      "parent": "cls",
+      "key": "q4FZkxX{!h,Sr3=@",
+      "expect": {
+        "decryptedSha256": "42335b1f9392ad306eefa6529987ea61c0763c597eaa0ff449092a438d2971c1",
+        "families": [
+          "function-wrapper"
+        ],
+        "captures": [
+          {
+            "kind": "unwrap-function",
+            "executed": false,
+            "size": 153570
+          }
+        ],
+        "unsupported": [
+          "js-confuser"
+        ],
+        "iocs": {
+          "domain": [
+            "ip-api.com"
+          ],
+          "url": [
+            "http://ip-api.com/json"
+          ],
+          "url-path": [
+            "/u/f"
+          ],
+          "file-path": [
+            "/Applications/Cursor.app/Contents/Resources/app/out/main.js"
+          ],
+          "command-line": [
+            "powershell -NoProfile -Command \"Get-Clipboard\""
+          ]
+        },
+        "strings": [
+          "ss_eval"
+        ],
+        "decoders": [
+          {
+            "name": "XoM8TPS",
+            "inlined": 1557
+          }
+        ],
+        "rules": [
+          "node-exec",
+          "node-fs-write-persistence",
+          "node-websocket"
+        ]
+      }
+    },
+    {
+      "id": "npm-migrate",
+      "path": "/home/nym/Downloads/fullCampaign/s4/npm-migrate.raw",
+      "sha256": "4ed0c1cb85bc134778eca1e859c8ac84db79da3d9b842ab72f31cefd127b0481",
+      "parent": "cls",
+      "expect": {
+        "rules": [
+          "node-child-process",
+          "node-fs-write"
+        ],
+        "strings": [
+          "M260630A",
+          ".npm-ws"
+        ]
+      }
+    },
+    {
+      "id": "inz",
+      "path": "/home/nym/Downloads/fullCampaign/s4/js.raw",
+      "sha256": "a3060a908080dbdebfcb67bba7ab183d95e53f7b294d3c0ea439039ab122b42d",
+      "parent": "clb",
+      "expect": {
+        "unsupported": [
+          "state-machine"
+        ],
+        "strings": [
+          "RS260605",
+          "node:child_process",
+          "node:https",
+          "q4FZkxX{!h,Sr3=@",
+          "x-payload-b64",
+          "';global['e']="
+        ],
+        "rules": [
+          "node-child-process",
+          "common-eth-rpc",
+          "node-detached-process"
+        ],
+        "iocs": {
+          "eth-address": [
+            "0x1eef0849eda15d87f64e51c73c8442cf3c8bcef3"
+          ],
+          "url": [
+            "https://rpc.ankr.com/eth",
+            "https://cloudflare-eth.com"
+          ],
+          "domain": [
+            "ethereum.publicnode.com",
+            "eth.drpc.org"
+          ],
+          "url-path": [
+            "/0x/cls"
+          ]
+        }
+      }
+    }
+  ],
+  "notInJavaScript": {
+    "note": "Answer-key IOCs that no JS payload contains as a literal; not expected from this pipeline.",
+    "/u/e": "Python stealer (s5/py2.py)",
+    "api.telegram.org": "Python stealer (s5/py2.py)",
+    "/$/1": "built at runtime from a Python f-string template in boot (/$/{id})"
+  }
+}
