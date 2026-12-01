@@ -13,7 +13,7 @@
 import { parse } from '@babel/parser';
 import traverseModule from '@babel/traverse';
 import type { Binding, NodePath, Scope } from '@babel/traverse';
-import type * as t from '@babel/types';
+import * as t from '@babel/types';
 import { isSafeToParse } from '../oxc-safe.ts';
 import { PURE_GLOBALS } from '../sandbox/purity.ts';
 import type { SandboxEval } from '../types.ts';
@@ -49,7 +49,7 @@ export interface DecoderInlineResult {
 }
 
 export interface DecoderInlineOptions {
-  /** Minimum literal-argument call sites for a function to count as a decoder (default 5). */
+  /** Minimum literal-argument call sites for a function to count as a decoder (default 1). */
   minCalls?: number;
   /** Parameter names when `code` is a Function body (they are declared, with undefined values). */
   params?: string[];
@@ -144,7 +144,8 @@ function analyse(code: string, minCalls: number): Analysis | null {
     },
   });
   if (!programScope) return null;
-  const candidates = new Map([...sites].filter(([, s]) => s.length >= minCalls).sort((a, b) => b[1].length - a[1].length));
+  // At most 100 candidates per round (cost on large samples), most-called first.
+  const candidates = new Map([...sites].filter(([, s]) => s.length >= minCalls).sort((a, b) => b[1].length - a[1].length).slice(0, 100));
   return { body: ast.program.body, programScope, candidates };
 }
 
@@ -245,7 +246,8 @@ function impureNames(sliceCode: string, params: string[]): string[] {
 /** Inline calls of literal-argument decoders. Never throws; failures are reported per decoder. */
 export async function inlineDecoderCalls(code: string, sandbox: SandboxEval, opts: DecoderInlineOptions = {}): Promise<DecoderInlineResult> {
   const t0 = performance.now();
-  const minCalls = opts.minCalls ?? 5;
+  // One literal call is enough: the purity gate and the two-order check make inlining exact constant folding.
+  const minCalls = opts.minCalls ?? 1;
   const maxSlice = opts.maxSliceChars ?? 2_000_000;
   const params = (opts.params ?? []).filter((p) => /^[A-Za-z_$][\w$]*$/.test(p));
   const decoders: DecoderReport[] = [];
@@ -270,7 +272,13 @@ export async function inlineDecoderCalls(code: string, sandbox: SandboxEval, opt
       rep.statements = indices.length;
       if (!indices.length) { rep.reason = `no slice (${reason ?? 'definition not at top level'})`; continue; }
       // '\n;\n' so a statement without a trailing semicolon cannot merge with a following one starting with ( or [.
-      const sliceCode = indices.map((i) => current.slice(a.body[i]!.start!, a.body[i]!.end!)).join('\n;\n');
+      const stubbed: string[] = [];
+      const sliceCode = indices.map((i) => {
+        const src = current.slice(a.body[i]!.start!, a.body[i]!.end!);
+        const stub = globalAccessorStub(a.body[i]!, src, params, (n) => a.programScope.hasOwnBinding(n));
+        if (stub) stubbed.push(stub.match(/(?:function|var) ([\w$]+)/)![1]!);
+        return stub ?? src;
+      }).join('\n;\n');
       if (sliceCode.length > maxSlice) { rep.reason = `slice too large (${sliceCode.length} chars)`; continue; }
       const bad = impureNames(sliceCode, params);
       if (bad.length) { rep.reason = `not run: slice is impure (free identifiers ${bad.slice(0, 8).join(', ')})`; continue; }
@@ -309,7 +317,7 @@ export async function inlineDecoderCalls(code: string, sandbox: SandboxEval, opt
         const lit = byArgs.get(s.args);
         if (lit !== undefined) { edits.push({ start: s.start, end: s.end, text: lit }); rep.inlined++; }
       }
-      rep.reason = `ran slice of ${indices.length} statement(s); ${byArgs.size}/${distinct.length} distinct calls gave primitives`;
+      rep.reason = `ran slice of ${indices.length} statement(s); ${byArgs.size}/${distinct.length} distinct calls gave primitives${stubbed.length ? `; get-global helper(s) ${stubbed.join(', ')} replaced by safe builtins` : ''}`;
       if (rep.inlined > 0) done.delete(name);
     }
     if (!edits.length) break;
@@ -327,6 +335,28 @@ export async function inlineDecoderCalls(code: string, sandbox: SandboxEval, opt
   return result();
 }
 
+/** Names that only give access to the global object (js-confuser's get-global helper uses exactly these). */
+export const GLOBAL_ACCESS = new Set(['globalThis', 'global', 'window', 'self', 'Function']);
+/** Stands in for the global object inside the environment: safe builtins only, frozen. */
+export const SAFE_GLOBAL = `Object.freeze({${[...PURE_GLOBALS].filter((n) => !['arguments', 'undefined', 'NaN', 'Infinity'].includes(n))
+  .map((n) => `${n}: typeof ${n} === "undefined" ? void 0 : ${n}`).join(', ')}})`;
+
+/**
+ * js-confuser's get-global helper at program level (`function getGlobal() { ... return globalThis ... }`): its only
+ * impurity is reaching the global object. It is never run: the slice gets a stub returning safe builtins instead.
+ */
+function globalAccessorStub(stmt: t.Statement, src: string, layerParams: string[] = [], isProgram: (n: string) => boolean = () => false): string | null {
+  let name: string | null = null;
+  if (stmt.type === 'FunctionDeclaration' && stmt.id) name = stmt.id.name;
+  else if (stmt.type === 'VariableDeclaration' && stmt.declarations.length === 1 && stmt.declarations[0]!.id.type === 'Identifier' && t.isFunction(stmt.declarations[0]!.init)) name = stmt.declarations[0]!.id.name;
+  if (!name || !/return (globalThis|global|window|this|new Function)/.test(src)) return null;
+  // With js-confuser's `pack`, one alternative reads the global through the packed Function's parameter.
+  // Names bound elsewhere in the program (literal tables, wrappers) do not matter: the helper is replaced, not run.
+  const bad = impureNames(src, []).filter((n) => n !== name && !isProgram(n));
+  if (!bad.some((n) => GLOBAL_ACCESS.has(n)) || !bad.every((n) => GLOBAL_ACCESS.has(n) || layerParams.includes(n))) return null;
+  return stmt.type === 'FunctionDeclaration' ? `function ${name}() { return ${SAFE_GLOBAL}; }` : `var ${name} = function () { return ${SAFE_GLOBAL}; };`;
+}
+
 export interface PureSlice {
   /** Source of the top-level statements needed to define `names` (original text, joined with '\n;\n'). */
   code: string;
@@ -335,6 +365,8 @@ export interface PureSlice {
   impure: string[];
   /** Requested names that have no program-level binding. */
   missing: string[];
+  /** Get-global helpers replaced by a safe-builtins stub (never run). */
+  replaced?: string[];
 }
 
 /**
@@ -347,20 +379,26 @@ export function buildPureSlice(code: string, names: string[], params: string[] =
 }
 
 /** Parse once, then build any number of slices (and their purity verdicts) from the same analysis. */
-export function createSliceBuilder(code: string): ((names: string[], params?: string[]) => PureSlice) | { error: string } {
+export function createSliceBuilder(code: string, layerParams: string[] = []): ((names: string[], params?: string[]) => PureSlice) | { error: string } {
   if (!isSafeToParse(code)) return { error: 'input nests too deeply for safe parsing' };
   const a = analyse(code, Number.POSITIVE_INFINITY);
   if (!a) return { error: 'parse failed' };
-  return (names: string[], params: string[] = []) => sliceFrom(code, a, names, params);
+  return (names: string[], params: string[] = []) => sliceFrom(code, a, names, params, layerParams);
 }
 
-function sliceFrom(code: string, a: Analysis, names: string[], params: string[]): PureSlice {
+function sliceFrom(code: string, a: Analysis, names: string[], params: string[], layerParams: string[] = []): PureSlice {
   const bindings = a.programScope.bindings as Record<string, Binding>;
   const missing = names.filter((n) => !bindings[n]);
   const idx = new Set<number>();
   for (const n of names) if (bindings[n]) for (const i of computeSlice(a, n).indices) idx.add(i);
   const indices = [...idx].sort((x, y) => x - y);
-  const sliceCode = indices.map((i) => code.slice(a.body[i]!.start!, a.body[i]!.end!)).join('\n;\n');
+  const replaced: string[] = [];
+  const sliceCode = indices.map((i) => {
+    const src = code.slice(a.body[i]!.start!, a.body[i]!.end!);
+    const stub = globalAccessorStub(a.body[i]!, src, layerParams, (n) => a.programScope.hasOwnBinding(n));
+    if (stub) replaced.push(stub.match(/(?:function|var) ([\w$]+)/)![1]!);
+    return stub ?? src;
+  }).join('\n;\n');
   const safeParams = params.filter((p) => /^[A-Za-z_$][\w$]*$/.test(p));
-  return { code: sliceCode, statements: indices.length, impure: indices.length ? impureNames(sliceCode, safeParams) : [], missing };
+  return { code: sliceCode, statements: indices.length, impure: indices.length ? impureNames(sliceCode, safeParams) : [], missing, ...(replaced.length ? { replaced } : {}) };
 }

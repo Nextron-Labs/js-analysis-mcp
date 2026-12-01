@@ -63,7 +63,13 @@ scripts/patch-webcrack.mjs      postinstall patch for webcrack 2.16.0 (split con
    helper is a sum, under the same gate. The state machines themselves are only executed symbolically.
    (f) scope-object decoders: the decoder's definition plus the definitions and program code it needs, each passing
    the purity gate. js-confuser's get-global helper is never run: it is replaced by a function returning a frozen
-   object of safe builtins only, so dynamic `global[name]` lookups cannot reach anything else. Local decoder
+   object of safe builtins only, so dynamic `global[name]` lookups cannot reach anything else. This applies to
+   scope-object and program-level helpers alike, in every slice (decoder pass, scope pass, entry states); with
+   js-confuser's `pack`, the helper may also read the packed Function's parameter, which is accepted for that layer.
+   Decoder and scope passes inline any pure function called with literal arguments (one call suffices): this is
+   constant folding in general, bounded to 100 / 200 candidates per round.
+   Constant literal tables (js-confuser duplicate-literals removal, program-level or in scope objects) are inlined
+   statically when never reassigned and only read (constant-index reads, computed reads, `.length`). Local decoder
    functions (string concealing) are included the same way; copies inside an argument-fed fallback loop (the original
    loop kept for unseen entry states) are not counted as competing definitions.
 7. At most 10 unwrap child processes run at once (`setMaxConcurrentUnwraps`, clamped to 1..10). The webcrack/decoder
