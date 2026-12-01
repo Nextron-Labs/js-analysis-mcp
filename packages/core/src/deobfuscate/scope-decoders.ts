@@ -13,12 +13,12 @@
 // definitions or program code that touch host APIs are never run.
 import { parse } from '@babel/parser';
 import traverseModule from '@babel/traverse';
-import type { NodePath } from '@babel/traverse';
+import type { Binding, NodePath } from '@babel/traverse';
 import * as t from '@babel/types';
 import { isSafeToParse } from '../oxc-safe.ts';
 import { PURE_GLOBALS } from '../sandbox/purity.ts';
 import type { SandboxEval } from '../types.ts';
-import { createSliceBuilder, formatLiteral, slicePurity } from './decoders.ts';
+import { createSliceBuilder, formatLiteral, GLOBAL_ACCESS, SAFE_GLOBAL, slicePurity } from './decoders.ts';
 import { memberPath } from './unflatten/evaluate.ts';
 
 type TraverseFn = typeof traverseModule.default;
@@ -58,6 +58,8 @@ interface Def {
   locals: string[];
   /** Scope-object roots of enclosing functions (`X = { S: {} }` first parameters), bound to the environment root. */
   roots: string[];
+  /** Source of each element when the definition is an array of literals (duplicate-literals tables). */
+  literalArray?: string[];
 }
 
 /** First parameter with an object-literal default: js-confuser's scope-object root (`function f(X = { S: {} }, ...)`). */
@@ -69,11 +71,7 @@ function isScopeRootParam(b: { kind: string; path: NodePath }): boolean {
   return !!first && first.type === 'AssignmentPattern' && first.right.type === 'ObjectExpression' && b.path.node === first;
 }
 
-/** Names that only give access to the global object (js-confuser's get-global helper uses exactly these). */
-const GLOBAL_ACCESS = new Set(['globalThis', 'global', 'window', 'self', 'Function']);
-/** Stands in for the global object inside the environment: safe builtins only, frozen. */
-const SAFE_GLOBAL = `Object.freeze({${[...PURE_GLOBALS].filter((n) => !['arguments', 'undefined', 'NaN', 'Infinity'].includes(n))
-  .map((n) => `${n}: typeof ${n} === "undefined" ? void 0 : ${n}`).join(', ')}})`;
+
 
 function literalArgs(code: string, args: t.CallExpression['arguments']): string | null {
   const out: string[] = [];
@@ -90,6 +88,20 @@ function scopeKey(path: string | null): string | null {
   if (!path) return null;
   const parts = path.split('.');
   return parts.length >= 3 ? parts.slice(1).join('.') : null;
+}
+
+/** Element sources of an array of literals (`undefined` allowed, as js-confuser's tables contain it); null otherwise. */
+function tableElements(code: string, els: (t.Expression | t.SpreadElement | null)[]): string[] | null {
+  if (!els.length) return null;
+  const out: string[] = [];
+  for (const e of els) {
+    if (!e || e.type === 'SpreadElement') return null;
+    const isLit = e.type === 'NumericLiteral' || e.type === 'StringLiteral' || e.type === 'BooleanLiteral' || e.type === 'NullLiteral' ||
+      (e.type === 'UnaryExpression' && e.operator === '-' && e.argument.type === 'NumericLiteral') || (e.type === 'Identifier' && e.name === 'undefined');
+    if (!isLit) return null;
+    out.push(code.slice(e.start!, e.end!));
+  }
+  return out;
 }
 
 const paramName = (p: t.Node): string | null =>
@@ -141,12 +153,11 @@ function resolveDeps(def: NodePath, fn: NodePath<t.Function>): { program: string
   return { program: [...program], bad: [...bad], locals: [...locals.values()], roots: [...roots].filter((r) => !ownParams.has(r)) };
 }
 
-export async function inlineScopeDecoderCalls(code: string, sandbox: SandboxEval, opts: { minCalls?: number } = {}): Promise<ScopeDecoderResult> {
+export async function inlineScopeDecoderCalls(code: string, sandbox: SandboxEval, opts: { minCalls?: number; params?: string[]; skipArrays?: boolean } = {}): Promise<ScopeDecoderResult> {
   const t0 = performance.now();
   const decoders: ScopeDecoderReport[] = [];
   const definitions = { used: 0, impure: 0 };
   const done = (out: string, error?: string): ScopeDecoderResult => ({ code: out, changed: out !== code, decoders, definitions, ms: Math.round(performance.now() - t0), ...(error ? { error } : {}) });
-  if (!/\(1, [\w$]+(\.|\[")/.test(code) && !/\.[\w$]+\.[\w$]+\(/.test(code)) return done(code);
   if (!isSafeToParse(code)) return done(code, 'input nests too deeply for safe parsing');
   let ast: t.File;
   try {
@@ -158,6 +169,7 @@ export async function inlineScopeDecoderCalls(code: string, sandbox: SandboxEval
   const sites: Site[] = [];
   const defs = new Map<string, Def[]>();
   const localDecls = new Map<string, NodePath<t.FunctionDeclaration>>();
+  const keyUses = new Map<string, { reads: { start: number; end: number; index: number }[]; escaped: boolean }>();
   const localDefs = new Map<string, Def | null>();
   /** Every write to a scope key, in any form (=, op=, ++/--, destructuring, delete, bare writes inside with). */
   const writes = new Map<string, number>();
@@ -208,6 +220,29 @@ export async function inlineScopeDecoderCalls(code: string, sandbox: SandboxEval
       const args = literalArgs(code, p.node.arguments);
       if (args !== null) sites.push({ start: p.node.start!, end: p.node.end!, key, args });
     },
+    MemberExpression(p: NodePath<t.MemberExpression>) {
+      // Uses of scope keys, for constant literal arrays: `X.S.P[3]` and `X.S.P.length` are reads; anything else (an
+      // element write, a method call, passing the array on) may mutate it.
+      if (p.node.computed && p.node.property.type !== 'StringLiteral') return;
+      const key = scopeKey(memberPath(p.node));
+      if (!key) return;
+      const parent = p.parentPath;
+      const u = keyUses.get(key) ?? { reads: [], escaped: false };
+      keyUses.set(key, u);
+      if (parent?.isAssignmentExpression() && p.key === 'left') return; // a write: counted separately
+      if (parent?.isMemberExpression() && p.key === 'object') {
+        const prop = parent.node.property;
+        const target = parent.parentPath;
+        const written = (target?.isAssignmentExpression() && parent.key === 'left') || target?.isUpdateExpression() || (target?.isUnaryExpression() && target.node.operator === 'delete');
+        if (parent.node.computed && prop.type === 'NumericLiteral' && !written) { u.reads.push({ start: parent.node.start!, end: parent.node.end!, index: prop.value }); return; }
+        // A read with a computed index (`T[S[5] + 3]`) cannot be inlined, but it does not mutate the array either.
+        if (parent.node.computed && !written) return;
+        if (!parent.node.computed && prop.type === 'Identifier' && prop.name === 'length' && !written) return;
+        // A deeper scope key (`X.S.P.Q`) is a different key, not a use of S.P's value.
+        if (!parent.node.computed && scopeKey(memberPath(parent.node))) return;
+      }
+      u.escaped = true;
+    },
     UpdateExpression(p: NodePath<t.UpdateExpression>) {
       if (!inFallback(p)) countWrite(p.node.argument);
     },
@@ -230,20 +265,14 @@ export async function inlineScopeDecoderCalls(code: string, sandbox: SandboxEval
       if (params[0] !== root || params.some((x) => x === null)) return;
       const deps = resolveDeps(p, fn);
       const list = defs.get(key) ?? [];
+      const r = p.node.right;
+      const lits = r.type === 'ArrayExpression' && tableElements(code, r.elements);
       list.push({ key, scope: key.split('.')[0]!, code: code.slice(p.node.start!, p.node.end!), start: p.node.start!, fnParams: params as string[], root,
-        rhsIsFunction: t.isFunction(p.node.right), ...deps });
+        rhsIsFunction: t.isFunction(p.node.right), ...deps, ...(lits ? { literalArray: lits } : {}) });
       defs.set(key, list);
     },
   });
   if (!programScope) return done(code);
-
-  // Candidate decoders: enough literal calls and one definition (identical duplicates from unflattening count as one).
-  const byKey = new Map<string, Site[]>();
-  for (const s of sites) byKey.set(s.key, [...(byKey.get(s.key) ?? []), s]);
-  // A single literal call qualifies: unflattening gives every function its own copy, and the purity gate plus the
-  // two-order check make inlining exact constant folding. At most 200 candidates per run (cost).
-  const candidates = [...byKey].filter(([, s]) => s.length >= (opts.minCalls ?? 1)).sort((a, b) => b[1].length - a[1].length).slice(0, 200);
-  if (!candidates.length) return done(code);
   // One definition: every copy (unflattening duplicates code across entry functions) has the same text AND resolves
   // its dependencies the same way, and nothing else ever writes the key.
   const single = (k: string): Def | undefined => {
@@ -281,10 +310,74 @@ export async function inlineScopeDecoderCalls(code: string, sandbox: SandboxEval
     return d;
   }
 
+
+  // Constant literal arrays in scope objects (js-confuser duplicate-literals removal): inline their constant-index
+  // reads, then run the decoder phase on the result (decoder arguments often come from these tables).
+  if (!opts.skipArrays) {
+    const arrEdits: { start: number; end: number; text: string }[] = [];
+    let arrays = 0;
+    for (const [k, u] of keyUses) {
+      const d = single(k);
+      if (!d?.literalArray || u.escaped || !u.reads.length) continue;
+      arrays++;
+      for (const r of u.reads) if (r.index >= 0 && r.index < d.literalArray.length && Number.isInteger(r.index)) arrEdits.push({ start: r.start, end: r.end, text: d.literalArray[r.index]! });
+    }
+    // Program-level `var T = [literals]` tables, same rules (Babel tracks reassignments as constant violations).
+    for (const [name, b] of Object.entries(programScope!.bindings as Record<string, Binding>)) {
+      const decl = b.path.node;
+      if (!['var', 'let', 'const'].includes(b.kind) || !b.constant || decl.type !== 'VariableDeclarator' || decl.init?.type !== 'ArrayExpression') continue;
+      const lits = tableElements(code, decl.init.elements);
+      if (!lits) continue;
+      const reads: { start: number; end: number; index: number }[] = [];
+      let escaped = false;
+      for (const ref of b.referencePaths) {
+        const parent = ref.parentPath;
+        const target = parent?.parentPath;
+        const written = !!parent && ((target?.isAssignmentExpression() && parent.key === 'left') || target?.isUpdateExpression() || (target?.isUnaryExpression() && target.node.operator === 'delete'));
+        if (parent?.isMemberExpression() && ref.key === 'object' && !written) {
+          const prop = parent.node.property;
+          if (parent.node.computed && prop.type === 'NumericLiteral') { reads.push({ start: parent.node.start!, end: parent.node.end!, index: prop.value }); continue; }
+          if (parent.node.computed || (prop.type === 'Identifier' && prop.name === 'length')) continue;
+        }
+        escaped = true;
+        break;
+      }
+      if (escaped || !reads.length) continue;
+      arrays++;
+      void name;
+      for (const r of reads) if (Number.isInteger(r.index) && r.index >= 0 && r.index < lits.length) arrEdits.push({ start: r.start, end: r.end, text: lits[r.index]! });
+    }
+    if (arrEdits.length) {
+      arrEdits.sort((a, b) => b.start - a.start);
+      let out = code;
+      let floor = Infinity;
+      for (const e of arrEdits) {
+        if (e.end > floor) continue;
+        out = out.slice(0, e.start) + e.text + out.slice(e.end);
+        floor = e.start;
+      }
+      const next = await inlineScopeDecoderCalls(out, sandbox, { ...opts, skipArrays: true });
+      return {
+        ...next,
+        code: next.code,
+        changed: true,
+        decoders: [{ key: '(constant literal arrays)', calls: arrEdits.length, distinct: arrays, inlined: arrEdits.length, reason: `${arrEdits.length} reads of ${arrays} constant array(s) inlined` }, ...next.decoders],
+        ms: Math.round(performance.now() - t0),
+      };
+    }
+  }
+
+  // Candidate decoders: enough literal calls and one definition (identical duplicates from unflattening count as one).
+  const byKey = new Map<string, Site[]>();
+  for (const s of sites) byKey.set(s.key, [...(byKey.get(s.key) ?? []), s]);
+  // A single literal call qualifies: unflattening gives every function its own copy, and the purity gate plus the
+  // two-order check make inlining exact constant folding. At most 200 candidates per run (cost).
+  const candidates = [...byKey].filter(([, s]) => s.length >= (opts.minCalls ?? 1)).sort((a, b) => b[1].length - a[1].length).slice(0, 200);
+  if (!candidates.length) return done(code);
   // Per decoder, a demand-driven environment: its definition, the program functions it references, the scope
   // properties those read (`X.W3uGLN5.t9j44p`), their definitions, ... until nothing new is needed.
   const isProgramBinding = (n: string) => programScope!.hasOwnBinding(n);
-  const builder = createSliceBuilder(code);
+  const builder = createSliceBuilder(code, opts.params ?? []);
   if ('error' in builder) return done(code, builder.error);
   // Member chains of any length (`X.S.a["b"].P.slice`): every prefix below the root that is a defined key.
   const chainRe = /[\w$]+(?:\.[\w$]+|\["[\w$]+"\])+/g;
@@ -306,8 +399,12 @@ export async function inlineScopeDecoderCalls(code: string, sandbox: SandboxEval
       const bad = d.bad;
       const free = [...d.program, ...bad];
       // A function whose only impurity is reaching the global object, and that visibly returns it: a get-global
-      // helper. It is not run; the environment uses a function returning safe builtins instead.
-      const globalAccessor = d.rhsIsFunction && bad.length > 0 && bad.every((n) => GLOBAL_ACCESS.has(n)) && /return (globalThis|global|window|this|new Function)/.test(d.code);
+      // helper. It is not run; the environment uses a function returning safe builtins instead. With js-confuser's
+      // `pack`, one alternative reads the global through the packed Function's parameter (`return P.g`), so the
+      // layer's own parameters may appear too.
+      const layerParams = new Set(opts.params ?? []);
+      const globalAccessor = d.rhsIsFunction && bad.length > 0 && bad.every((n) => GLOBAL_ACCESS.has(n) || layerParams.has(n)) &&
+        bad.some((n) => GLOBAL_ACCESS.has(n)) && /return (globalThis|global|window|this|new Function)/.test(d.code);
       i = { program: globalAccessor ? [] : free.filter(isProgramBinding), bad: globalAccessor ? [] : bad, globalAccessor };
       defInfo.set(d, i);
     }

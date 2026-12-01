@@ -27,6 +27,9 @@ const FLATTENING_HINT = /\bwhile\s*\([^)]*(?:\([^)]*\))?[^)]*\)\s*\{?\s*(?:with\
 /** `(1, X.S.P)(...)`: calls through js-confuser scope-object properties. */
 const SCOPE_CALL_HINT = /\(1, [\w$]+(?:\.[\w$]+|\["[\w$]+"\]){2}\)\(/;
 
+/** `= [0, 1, "length", 63, undefined, ...]`: a duplicate-literals table (js-confuser) may be present. */
+const LITERAL_TABLE_HINT = /=\s*\[(?:\s*(?:-?\d+|"[^"\n]{0,40}"|undefined)\s*,){4,}/;
+
 const DYNAMIC_CODE_HINT = /\beval\b|\bFunction\b|constructor|\bset(?:Timeout|Interval)\b|\bexecScript\b|\.write(?:ln)?\b/;
 
 const sha256 = (s: string) => crypto.createHash('sha256').update(s, 'utf8').digest('hex');
@@ -200,8 +203,8 @@ async function staticStage(ctx: Ctx, layer: Layer, tri: TriageResult, dialect: '
       }
     }
     // String decoders kept in js-confuser scope objects (`(1, X.W3uGLN5.Kbzlwy)(859, 8)`) or local functions.
-    if (flattened || SCOPE_CALL_HINT.test(code)) {
-      const sd = await timed(ctx, layer.id, 'scope-decoders', () => inlineScopeDecoderCalls(code, ctx.sandbox), (r) => ({
+    if (flattened || SCOPE_CALL_HINT.test(code) || LITERAL_TABLE_HINT.test(code)) {
+      const sd = await timed(ctx, layer.id, 'scope-decoders', () => inlineScopeDecoderCalls(code, ctx.sandbox, { params: layer.params }), (r) => ({
         changed: r.changed,
         error: r.error,
         detail: r.decoders.length
