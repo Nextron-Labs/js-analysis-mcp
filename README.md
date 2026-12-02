@@ -4,14 +4,7 @@ Static-first deobfuscation and AST analysis for malicious JavaScript (WSH/JScrip
 built on [webcrack](https://github.com/j4k0xb/webcrack) (Babel transforms) and
 [oxc-parser](https://oxc.rs) (fast ESTree parsing for analysis). Usable from the CLI or by any MCP-capable agent.
 
-```
-ingest ─► triage ─► unwrap (isolated-vm, stop-after-capture) ─► @cc_on ─► decoders ─► webcrack ─► unflatten ─► oxc analysis ─► report
-                        └── captured, not-executed bodies become child layers and go through the same steps
-
-unflatten: JS-Confuser control-flow flattening (generator machines, whole-program state machines) is executed
-symbolically from each constant entry state; state arithmetic disappears and the code is emitted as plain
-if/else code, or as a compact renumbered dispatcher where real loops remain.
-```
+<img width="1479" height="641" alt="image" src="https://github.com/user-attachments/assets/363f39a0-4a30-446c-b204-68b3fbde50a9" />
 
 ## Setup
 
