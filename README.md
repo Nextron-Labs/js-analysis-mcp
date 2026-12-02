@@ -1,4 +1,4 @@
-# jsa
+# js-analysis-mcp
 
 Static-first deobfuscation and AST analysis for malicious JavaScript (WSH/JScript droppers, Node/npm malware),
 built on [webcrack](https://github.com/j4k0xb/webcrack) (Babel transforms) and
