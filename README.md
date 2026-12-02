@@ -54,13 +54,35 @@ Other clients (`mcpServers` JSON):
 | `transform_layer` | rename, replace_text, inline_decoders, webcrack, extract → new re-analysed layer |
 | `sandbox_eval` | Pure expression (optionally with the sample's own decoder slice) in isolated-vm; only when `JSA_ENABLE_SANDBOX_EVAL=1` |
 
-Resources: `jsa://sample/{id}/report`, `jsa://sample/{id}/layer/{layer}`. Prompt: `analyze-js-sample`.
-Environment: `JSA_STORE_DIR` (default `~/.cache/jsa/store`), `JSA_ALLOWED_ROOTS` (restrict input paths),
-`JSA_ENABLE_SANDBOX_EVAL=1`. All sample-derived output is marked as untrusted data; outputs are paged and capped.
-Heavily obfuscated samples take time (the 1.4 MB 'inz' whole-program state machine: ~65 s; the 7-file reference
-campaign: ~80 s). Claude Code's MCP tool timeout defaults to ~28 h (`MCP_TOOL_TIMEOUT`, ms), so it is unaffected. With
-other clients, raise the tool timeout; long tools send progress notifications every 5 s when the client supplies a
-progress token (they pause during long synchronous steps such as webcrack on a large layer).
+**Resources**
+
+- `jsa://sample/{id}/report`
+- `jsa://sample/{id}/layer/{layer}`
+
+**Prompt:** `analyze-js-sample`
+
+**Environment variables**
+
+| Variable | Purpose |
+|---|---|
+| `JSA_STORE_DIR` | Where reports are stored (default `~/.cache/jsa/store`) |
+| `JSA_ALLOWED_ROOTS` | Restrict which input paths may be analysed |
+| `JSA_ENABLE_SANDBOX_EVAL=1` | Enable the `sandbox_eval` tool |
+
+All sample-derived output is marked as untrusted data, and outputs are paged and capped.
+
+### Runtime and timeouts
+
+Heavily obfuscated samples take a while:
+
+- the 1.4 MB "inz" whole-program state machine: ~65 s
+- the 7-file reference campaign: ~80 s
+
+Claude Code's MCP tool timeout defaults to ~28 h (`MCP_TOOL_TIMEOUT`, in ms), so it is unaffected. With other
+clients, raise the tool timeout.
+
+Long-running tools send a progress notification every 5 s if the client supplies a progress token. Notifications
+pause during long synchronous steps, such as webcrack on a large layer.
 
 ## Safety model
 
