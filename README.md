@@ -52,6 +52,7 @@ Other clients (`mcpServers` JSON):
 | `search_code` | Literal or regex search across layers, with line/column |
 | `query_ast` | esquery selectors over a layer's AST |
 | `transform_layer` | rename, replace_text, inline_decoders, webcrack, extract → new re-analysed layer |
+| `save_layers` | Write unpacked / partly unpacked layers to disk: one layer to a `file`, or layers to a `directory` (`<layer>.<kind>.js` + `manifest.json`) |
 | `sandbox_eval` | Pure expression (optionally with the sample's own decoder slice) in isolated-vm; only when `JSA_ENABLE_SANDBOX_EVAL=1` |
 
 **Resources**
@@ -67,6 +68,7 @@ Other clients (`mcpServers` JSON):
 |---|---|
 | `JSA_STORE_DIR` | Where reports are stored (default `~/.cache/jsa/store`) |
 | `JSA_ALLOWED_ROOTS` | Restrict which input paths may be analysed |
+| `JSA_OUTPUT_ROOTS` | Restrict where `save_layers` may write (default: `JSA_ALLOWED_ROOTS` if set, else anywhere) |
 | `JSA_ENABLE_SANDBOX_EVAL=1` | Enable the `sandbox_eval` tool |
 
 All sample-derived output is marked as untrusted data, and outputs are paged and capped.
@@ -88,4 +90,6 @@ pause during long synchronous steps, such as webcrack on a large layer.
 
 Sample code never runs outside isolated-vm. Layer unwrapping runs in a child process; dynamically compiled bodies
 are recorded and only statically pure decoders are executed. Calls to host APIs (`require`, `WScript`,
-`ActiveXObject`, `fetch`, …) are recorded and stop the sandbox. Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+`ActiveXObject`, `fetch`, …) are recorded and stop the sandbox. `save_layers` writes layer code unchanged and
+non-executable, refuses existing files unless `overwrite=true`, never follows a symlink at the target, and stays
+inside `JSA_OUTPUT_ROOTS`. Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).

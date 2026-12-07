@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -44,7 +45,7 @@ describe('jsa MCP server (in-memory)', { timeout: 300_000 }, () => {
 
   test('lists the tools, resources and prompt', async () => {
     const tools = (await client.listTools()).tools.map((t) => t.name).sort();
-    assert.deepEqual(tools, ['analyze_batch', 'analyze_sample', 'get_layer_code', 'get_report', 'list_samples', 'query_ast', 'sandbox_eval', 'search_code', 'transform_layer']);
+    assert.deepEqual(tools, ['analyze_batch', 'analyze_sample', 'get_layer_code', 'get_report', 'list_samples', 'query_ast', 'sandbox_eval', 'save_layers', 'search_code', 'transform_layer']);
     assert.ok((await client.listPrompts()).prompts.some((p) => p.name === 'analyze-js-sample'));
     assert.ok((await client.listResourceTemplates()).resourceTemplates.length >= 2);
   });
@@ -159,6 +160,97 @@ var p=[D(0),D(1),D(2),D(0),D(1)]; Function("x", "var hidden = 'http://nested.exa
     assert.match(code, /L0 \(input\)/);
     assert.ok(!(await c2.listTools()).tools.some((t) => t.name === 'sandbox_eval'), 'sandbox_eval is off by default');
     await c2.close();
+  });
+});
+
+describe('save_layers', { timeout: 120_000 }, () => {
+  let dir: string;
+  let out: string;
+  let outside: string;
+  let client: Client;
+  let sid: string;
+  const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
+  const save = (args: Record<string, unknown>) => client.callTool({ name: 'save_layers', arguments: { sample_id: sid, ...args } }) as Promise<ToolResult>;
+
+  before(async () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jsa-save-store-'));
+    out = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'jsa-save-out-')));
+    outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'jsa-save-outside-')));
+    const { server } = createServer({ store: new SampleStore(dir), outputRoots: [out] });
+    const [ct, st] = InMemoryTransport.createLinkedPair();
+    await server.connect(st);
+    client = new Client({ name: 'save-test', version: '1' });
+    await client.connect(ct);
+    const code = `var T=["http://c2.example.invalid/a","/u/f"];function D(i){return T[i];}\nvar p=[D(0),D(1),D(0),D(1),D(0)];\nFunction("x", "return 'nested' + x;")(1);`;
+    sid = json(await client.callTool({ name: 'analyze_sample', arguments: { content: code, name: 'save.js', unwrap: false } })).sample_id;
+    json(await client.callTool({ name: 'transform_layer', arguments: { sample_id: sid, layer_id: 'L0', action: 'inline_decoders' } }));
+  });
+  after(async () => {
+    await client.close();
+    for (const d of [dir, out, outside]) fs.rmSync(d, { recursive: true, force: true });
+  });
+
+  test('one layer to a file, unchanged', async () => {
+    const target = path.join(out, 'nested', 'stage.js');
+    const r = await save({ layer_ids: ['L0.1'], file: target });
+    assert.ok(!r.isError, text(r));
+    const [s] = json(r);
+    assert.equal(s.path, target);
+    const bytes = fs.readFileSync(target);
+    assert.equal(sha(bytes), s.sha256);
+    const full = await client.readResource({ uri: `jsa://sample/${sid}/layer/L0.1` });
+    assert.equal(bytes.toString('utf8'), (full.contents[0] as { text: string }).text);
+    const report = JSON.parse(((await client.readResource({ uri: `jsa://sample/${sid}/report` })).contents[0] as { text: string }).text);
+    assert.equal(s.sha256, report.layers.find((l: { id: string }) => l.id === 'L0.1').sha256, 'file hash equals the layer hash');
+    assert.equal(fs.statSync(target).mode & 0o111, 0, 'not executable');
+  });
+
+  test('all layers to a directory with a manifest', async () => {
+    const d = path.join(out, 'all');
+    const r = await save({ directory: d });
+    assert.ok(!r.isError, text(r));
+    const saved = json(r);
+    assert.ok(saved.length >= 2 && saved.every((s: { path: string }) => fs.existsSync(s.path)));
+    assert.ok(saved.some((s: { path: string }) => s.path === path.join(d, 'L0.input.js')));
+    const m = JSON.parse(fs.readFileSync(path.join(d, 'manifest.json'), 'utf8'));
+    assert.equal(m.sample.id, sid);
+    assert.deepEqual(m.layers.map((l: { file: string }) => l.file).sort(), saved.map((s: { path: string }) => path.basename(s.path)).sort());
+  });
+
+  test('refuses existing files unless overwrite, and writes nothing on refusal', async () => {
+    const d = path.join(out, 'conflict');
+    fs.mkdirSync(d);
+    fs.writeFileSync(path.join(d, 'manifest.json'), 'keep');
+    const r = await save({ directory: d });
+    assert.ok(r.isError && /already exist/.test(text(r)), text(r));
+    assert.deepEqual(fs.readdirSync(d), ['manifest.json'], 'nothing half-written');
+    const ok = await save({ directory: d, overwrite: true });
+    assert.ok(!ok.isError, text(ok));
+    assert.notEqual(fs.readFileSync(path.join(d, 'manifest.json'), 'utf8'), 'keep');
+  });
+
+  test('refuses bad destinations', async () => {
+    const victim = path.join(outside, 'victim.txt');
+    fs.writeFileSync(victim, 'original');
+    fs.symlinkSync(victim, path.join(out, 'link.js'));
+    fs.symlinkSync(outside, path.join(out, 'linkdir'));
+    const cases: [Record<string, unknown>, RegExp][] = [
+      [{ layer_ids: ['L0'], file: 'relative.js' }, /absolute/],
+      [{ layer_ids: ['L0'], file: path.join(outside, 'x.js') }, /output roots/],
+      [{ layer_ids: ['L0'], file: path.join(out, 'linkdir', 'x.js') }, /output roots/],
+      [{ directory: path.join(out, 'linkdir', 'sub') }, /output roots/],
+      [{ layer_ids: ['L0'], file: path.join(out, 'link.js') }, /non-regular/],
+      [{ layer_ids: ['L0'], file: path.join(out, 'link.js'), overwrite: true }, /non-regular/],
+      [{ file: path.join(out, 'many.js') }, /exactly one layer/],
+      [{ layer_ids: ['L0'] }, /exactly one of file, directory/],
+      [{ layer_ids: ['L9'], directory: path.join(out, 'x') }, /unknown layer/],
+    ];
+    for (const [args, re] of cases) {
+      const r = await save(args);
+      assert.ok(r.isError && re.test(text(r)), `${JSON.stringify(args)}: ${text(r)}`);
+    }
+    assert.equal(fs.readFileSync(victim, 'utf8'), 'original');
+    assert.deepEqual(fs.readdirSync(outside), ['victim.txt']);
   });
 });
 
