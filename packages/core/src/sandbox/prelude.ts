@@ -8,6 +8,10 @@
 //   ('halt', stop, detail)          -> undefined (host marks the stop reason if none is set yet)
 //
 // No Proxies anywhere (an uncopyable completion value aborts the process); every script ends with `void 0`.
+//
+// Hardening: sample code runs after this prelude and can rewrite Array.prototype / Object.prototype / String.prototype.
+// Every builtin used on a gate-relevant path is therefore captured here, argument arrays are built with own-property
+// defines (no setters, no species), and isolated-vm options are null-prototype objects (no inherited `reference`, `timeout`...).
 
 export const UNWRAP_PRELUDE = String.raw`
 (function () {
@@ -25,10 +29,17 @@ export const UNWRAP_PRELUDE = String.raw`
   const realToString = RealFunction.prototype.toString;
   const apply = Reflect.apply;
   const StringCtor = String;
+  const stringSlice = String.prototype.slice;
+  const arraySlice = Array.prototype.slice;
+  const applySync = host.applySync;
   const MAX_ARG = 4096;
+  // Own data property on a fresh array: immune to Array.prototype setters and to species.
+  const own = (a, i, v) => { defineProperty(a, i, { __proto__: null, value: v, writable: true, enumerable: true, configurable: true }); };
+  // isolated-vm transfer options as null-prototype objects: Object.prototype pollution cannot reach them.
+  const CALL_OPTS = { __proto__: null, arguments: { __proto__: null, copy: true }, result: { __proto__: null, copy: true } };
 
   let halted = false;
-  const call = (op, a, b, c, d) => host.applySync(undefined, [op, a, b, c, d], { arguments: { copy: true }, result: { copy: true } });
+  const call = (op, a, b, c, d) => apply(applySync, host, [undefined, [op, a, b, c, d], CALL_OPTS]);
 
   function haltError() {
     const e = new Error('jsa sandbox: execution halted (stop-after-capture)');
@@ -44,7 +55,7 @@ export const UNWRAP_PRELUDE = String.raw`
   function str(v) {
     let s;
     try { s = typeof v === 'string' ? v : StringCtor(v); } catch (e) { s = '[unstringifiable ' + typeof v + ']'; }
-    return s.length > MAX_ARG ? s.slice(0, MAX_ARG) + '...[' + s.length + ' chars]' : s;
+    return s.length > MAX_ARG ? apply(stringSlice, s, [0, MAX_ARG]) + '...[' + s.length + ' chars]' : s;
   }
   function bodyStr(v) {
     try { return StringCtor(v); } catch (e) { halt('error', 'could not stringify dynamic code body'); }
@@ -52,7 +63,7 @@ export const UNWRAP_PRELUDE = String.raw`
 
   // Hooked functions report native-looking source.
   const nativeNames = new WeakMap();
-  function native(fn, name) { nativeNames.set(fn, name); defineProperty(fn, 'name', { value: name }); return fn; }
+  function native(fn, name) { nativeNames.set(fn, name); defineProperty(fn, 'name', { __proto__: null, value: name }); return fn; }
   const hookedToString = native(function toString() {
     const n = nativeNames.get(this);
     if (n !== undefined) return 'function ' + n + '() { [native code] }';
@@ -66,10 +77,16 @@ export const UNWRAP_PRELUDE = String.raw`
       checkHalted();
       const n = arguments.length;
       const params = [];
-      for (let i = 0; i < n - 1; i++) params[i] = bodyStr(arguments[i]);
+      for (let i = 0; i < n - 1; i++) own(params, i, bodyStr(arguments[i]));
       const body = n > 0 ? bodyStr(arguments[n - 1]) : '';
       const action = call('capture', 'unwrap-function', params, body, name);
-      if (action === 'run') return apply(Real, undefined, params.concat([body]));
+      if (action === 'run') {
+        // Compile exactly the strings the gate saw: build the argument list from own properties (no concat / species lookups).
+        const all = [];
+        for (let i = 0; i < params.length; i++) own(all, i, params[i]);
+        own(all, params.length, body);
+        return apply(Real, undefined, all);
+      }
       if (action === 'halt') halt('halted-after-capture', 'maxCaptures');
       // Impure body: never compiled. The returned stub halts when invoked.
       const stub = native(function () { halt('halted-after-capture', 'invoked impure ' + name + ' body'); }, 'anonymous');
@@ -116,11 +133,11 @@ export const UNWRAP_PRELUDE = String.raw`
     return id;
   }
   function clearTimer(id) { for (let i = 0; i < timers.length; i++) if (timers[i].id === id) { timers.splice(i, 1); return; } }
-  const tail = (a) => Array.prototype.slice.call(a, 2);
+  const tail = (a) => apply(arraySlice, a, [2]);
   const defG = (name, fn) => defineProperty(G, name, { value: native(fn, name), writable: true, configurable: true, enumerable: false });
   defG('setTimeout', function (fn, delay) { return addTimer(fn, delay, tail(arguments), false); });
   defG('setInterval', function (fn, delay) { return addTimer(fn, delay, tail(arguments), true); });
-  defG('setImmediate', function (fn) { return addTimer(fn, 0, Array.prototype.slice.call(arguments, 1), false); });
+  defG('setImmediate', function (fn) { return addTimer(fn, 0, apply(arraySlice, arguments, [1]), false); });
   defG('clearTimeout', function (id) { clearTimer(id); });
   defG('clearInterval', function (id) { clearTimer(id); });
   defG('clearImmediate', function (id) { clearTimer(id); });
@@ -160,7 +177,7 @@ export const UNWRAP_PRELUDE = String.raw`
     return native(function () {
       checkHalted();
       const a = [];
-      for (let i = 0; i < arguments.length; i++) a[i] = str(arguments[i]);
+      for (let i = 0; i < arguments.length; i++) own(a, i, str(arguments[i]));
       halted = true;
       call('hostcall', api, a);
       throw haltError();
