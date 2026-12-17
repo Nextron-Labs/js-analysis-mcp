@@ -19,6 +19,9 @@ npm run test:corpus
 
 ## Usage
 
+> [!WARNING]
+  **Run in isolated environments only.** This workflow may execute malicious code or contact attacker infrastructure, depending on the LLM and your instructions. Use a disposable VM or container with restricted network egress.
+
 ```sh
 node packages/cli/src/main.ts analyze sample.js
 node packages/cli/src/main.ts analyze stage1.js s3/cls.raw s3/ls.raw -o out   # batch: keys found in one sample decrypt others
